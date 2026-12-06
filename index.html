@@ -197,6 +197,15 @@
   .row:hover .pin{opacity:1}
   .pin:hover{background:var(--chip)}
   .pin.on{color:var(--warn);opacity:1}
+  .row-del{
+    flex:0 0 auto;align-self:center;margin-left:2px;
+    width:22px;height:24px;padding:0;border:0;background:none;border-radius:7px;
+    color:var(--sub);font-size:14px;line-height:1;opacity:.3;
+    transition:opacity .15s,color .15s,background .15s;
+  }
+  .row:hover .row-del{opacity:.8}
+  .row-del:hover{background:var(--chip);color:#d9534f;opacity:1}
+  @media (hover:none){ .row-del{opacity:.7} }
   .row.pinned{box-shadow:inset 3px 0 0 var(--warn)}
   @media (hover:none){ .pin{opacity:.8} }
 
@@ -305,11 +314,21 @@
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   }
   .cal-more{font-size:9px;color:var(--sub);padding-left:2px}
+  .plan-menu .cal-cell{flex-direction:column;justify-content:flex-start;padding:4px 2px 3px;gap:1px}
+  .cal-mini{display:flex;gap:2px;width:100%;padding:0 4px}
+  .cal-mini i{flex:1;height:3px;border-radius:2px;min-width:3px}
+  .plan-tip{
+    position:absolute;z-index:2;max-width:220px;padding:4px 8px;border-radius:7px;
+    background:rgba(28,28,30,.95);color:#fff;font-size:11px;line-height:1.4;
+    pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  html[data-theme="dark"] .plan-tip{background:rgba(245,245,247,.95);color:#1d1d1f}
+  .plan-actions{display:flex;gap:6px;margin-top:8px}
+  .plan-actions .btn{flex:1;padding:7px 10px;font-size:12.5px}
   .plan-picked{
     font-size:11px;color:var(--sub);line-height:1.6;margin-top:6px;
     max-width:230px;
   }
-  .plan-save{width:100%;margin-top:6px;padding:7px 10px;font-size:12.5px}
   .cal-list{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}
   .cal-list-title{font-size:12px;color:var(--sub);margin-bottom:6px}
   .cal-item{display:flex;align-items:center;gap:8px;padding:6px 2px;font-size:13px}
@@ -438,6 +457,8 @@
   .name-row{display:flex;gap:8px}
   .name-row input{flex:1;min-width:0}
   .name-row .btn{white-space:nowrap}
+  .name-row .btn{display:inline-flex;align-items:center;text-decoration:none}
+  .key-howto{margin-top:8px;padding-left:2px;border-left:2px solid var(--line)}
   .divider{
     display:flex;align-items:center;gap:10px;margin:18px 0 14px;
     font-size:11.5px;color:var(--sub);letter-spacing:.5px;
@@ -445,6 +466,7 @@
   .divider::before,.divider::after{content:"";flex:1;height:1px;background:var(--line)}
   .row-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
   .hint{font-size:11.5px;color:var(--sub);line-height:1.65;margin-top:8px}
+  .hint-pre{white-space:pre-line}
   .result{max-height:46vh;overflow-y:auto;margin-top:6px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:2px 0}
   .result h4{font-size:11px;color:var(--sub);margin:14px 0 6px;letter-spacing:.5px;font-weight:700}
   .hit{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:9px}
@@ -706,6 +728,7 @@ const DEFAULT_STATE = {
   ratings: {},       // 评分：{ "theme::片名|日期": { douban: 8.6, imdb: { v: 7.8, api: 1 } } }
   titleEn: {},       // 中文名 → 英文原名缓存：{ "theme::片名|日期": "Spider-Man" }
   plan: {},          // 追剧计划：{ "theme::片名|日期": "2026-12-01" }
+  removed: {},       // 已删除的内置条目：{ "theme::片名|日期": 1 }，可在设置里恢复
   // 界面状态：重开页面后沿用上次的筛选 / 排序 / 已看筛选
   ui: {
     filters: { v: [], s: [], dec: [], rel: [] },
@@ -737,6 +760,7 @@ function normalize(s) {
 base.ratings = (base.ratings && typeof base.ratings === "object") ? base.ratings : {};
   base.titleEn = (base.titleEn && typeof base.titleEn === "object") ? base.titleEn : {};
   base.plan = (base.plan && typeof base.plan === "object") ? base.plan : {};
+  base.removed = (base.removed && typeof base.removed === "object") ? base.removed : {};
   const keys = base.settings.apiKeys || {};
   base.settings.apiKeys = {
     tmdb: typeof keys.tmdb === "string" ? keys.tmdb : "",
@@ -1260,7 +1284,38 @@ function itemsOf(id) {
   const base = CATALOG[id]?.items || [];
   const extra = state.extra[id] || [];
   const seen = new Set(base.map(keyOf));
-  return base.concat(extra.filter((x) => !seen.has(keyOf(x))));
+  const all = base.concat(extra.filter((x) => !seen.has(keyOf(x))));
+  const removed = state.removed || {};
+  return all.filter((it) => !removed[wkey(id, it)]);
+}
+
+/* 删掉一个条目：内置条目只是隐藏（可恢复），自己加的则从列表里真正移除 */
+function removeItem(themeId, it) {
+  const k = wkey(themeId, it);
+  const extra = state.extra[themeId] || [];
+  const fromExtra = extra.some((x) => keyOf(x) === keyOf(it));
+
+  if (fromExtra) {
+    state.extra[themeId] = extra.filter((x) => keyOf(x) !== keyOf(it));
+  } else {
+    if (!state.removed) state.removed = {};
+    state.removed[k] = 1;
+  }
+  // 顺带清掉这条的所有痕迹，避免留下孤儿数据
+  delete state.watched[k];
+  delete state.pinned[k];
+  delete state.ratings[k];
+  delete state.plan[k];
+  if (state.titleEn) delete state.titleEn[k];
+  save();
+  renderAll();
+}
+
+/* 把隐藏的内置条目全部放回来 */
+function restoreRemoved() {
+  state.removed = {};
+  save();
+  renderAll();
 }
 function watchedCount(id) {
   return itemsOf(id).filter((it) => isWatched(id, it)).length;
@@ -1613,25 +1668,25 @@ function currentItems() {
   const f = document.querySelector("#chips button.on").dataset.f;
   let list = itemsOf(state.cur);
 
-  // 搜索照样生效
   if (q) {
     list = list.filter((it) =>
       (it.t + " " + (it.n || "") + " " + (it.s || "") + " " + (it.v || "")).toLowerCase().includes(q)
     );
   }
 
-  // 固定的条目只无视「参数筛选」（版本/出品/年代/上映）；
-  // 「已看/未看」筛选照常生效，否则没法只看未看的那批。
-  const keep = (it) => isPinned(state.cur, it);
-
+  // 「已看/未看」始终生效，搜索时也一样
   if (f === "seen") list = list.filter((it) => isWatched(state.cur, it));
   if (f === "unseen") list = list.filter((it) => !isWatched(state.cur, it));
 
-  FILTER_FIELDS.forEach((fd) => {
-    const want = filters[fd.key];
-    if (want && want.length) list = list.filter((it) => keep(it) || want.indexOf(fd.of(it)) !== -1);
-  });
-
+  // 参数筛选（版本/出品/年代/上映）在搜索时让位，好把整个片单里同名的都找出来
+  if (!q) {
+    // 固定的条目只无视参数筛选，「已看/未看」上面已经照常生效
+    const keep = (it) => isPinned(state.cur, it);
+    FILTER_FIELDS.forEach((fd) => {
+      const want = filters[fd.key];
+      if (want && want.length) list = list.filter((it) => keep(it) || want.indexOf(fd.of(it)) !== -1);
+    });
+  }
   const mode = $("#sort").value;
   const dOf = (it) => it.d || "9999-99-99";
   if (mode === "date-asc") list.sort((a, b) => dOf(a).localeCompare(dOf(b)));
@@ -1829,6 +1884,18 @@ function renderList() {
       watch.onclick = (e) => { e.stopPropagation(); openWatchMenu(watch, it); };
       li.append(watch);
     }
+    const del = document.createElement("button");
+    del.className = "row-del";
+    del.textContent = "×";
+    del.title = "从片单删除《" + it.t + "》";
+    del.setAttribute("aria-label", "删除这条");
+    del.onclick = (e) => {
+      e.stopPropagation();
+      if (!confirm("从片单删除《" + it.t + "》？\n（已看、固定、评分和追剧计划会一起清掉）")) return;
+      removeItem(state.cur, it);
+      toast("已删除《" + it.t + "》");
+    };
+    li.append(del);
     li.onclick = () => {
       const k = wkey(state.cur, it);
       if (state.watched[k]) delete state.watched[k];
@@ -2096,31 +2163,42 @@ function buildMonthGrid(year, month, opts) {
     num.textContent = String(d);
     cell.append(num);
 
-    if (o.big && chips[ds] && chips[ds].length) {
-      const box = document.createElement("div");
-      box.className = "cal-chips";
-      chips[ds].slice(0, 3).forEach((c) => {
-        const chip = document.createElement("span");
-        chip.className = "cal-chip";
-        chip.style.background = c.color;
-        chip.textContent = c.label;
-        chip.title = c.label;
-        box.append(chip);
-      });
-      if (chips[ds].length > 3) {
-        const more = document.createElement("span");
-        more.className = "cal-more";
-        more.textContent = "+" + (chips[ds].length - 3);
-        box.append(more);
+    if (chips[ds] && chips[ds].length && (o.big || o.chips)) {
+      if (o.big) {
+        const box = document.createElement("div");
+        box.className = "cal-chips";
+        chips[ds].slice(0, 3).forEach((c) => {
+          const chip = document.createElement("span");
+          chip.className = "cal-chip";
+          chip.style.background = c.color;
+          chip.textContent = c.label;
+          chip.title = c.label;
+          box.append(chip);
+        });
+        if (chips[ds].length > 3) {
+          const more = document.createElement("span");
+          more.className = "cal-more";
+          more.textContent = "+" + (chips[ds].length - 3);
+          box.append(more);
+        }
+        cell.append(box);
+      } else {
+        // 小弹层里只画几条色块，具体名字靠悬停提示
+        const box = document.createElement("div");
+        box.className = "cal-mini";
+        chips[ds].slice(0, 3).forEach((c) => {
+          const bar = document.createElement("i");
+          bar.style.background = c.color;
+          box.append(bar);
+        });
+        cell.append(box);
       }
-      cell.append(box);
-    } else if (!o.big && marks[ds]) {
+    } else if (!o.big && !o.chips && marks[ds]) {
       const dot = document.createElement("i");
       dot.className = "cal-dot";
       if (marks[ds] > 1) dot.textContent = String(marks[ds]);
       cell.append(dot);
     }
-
     cell.dataset.date = ds;
     if (o.onDown) {
       // 多选：按下即开始拖选，划过哪些天就选哪些
@@ -2131,6 +2209,11 @@ function buildMonthGrid(year, month, opts) {
       cell.addEventListener("pointerenter", () => { if (o.onEnter) o.onEnter(ds); });
     } else {
       cell.onclick = () => { if (o.onPick) o.onPick(ds); };
+    }
+    // 悬停提示：把当天已有的排期名字显示出来
+    if (o.onHover) {
+      cell.addEventListener("pointerenter", () => o.onHover(ds, chips[ds] || [], cell));
+      cell.addEventListener("pointerleave", () => o.onHover(null, [], cell));
     }
     grid.append(cell);
   }
@@ -2165,6 +2248,8 @@ function openPlanMenu(anchor, it) {
 
   let summaryEl = null;
   let saveEl = null;
+  let tipEl = null;
+  let clearEl = null;
   let dragMode = "add";     // 起点那天原本没选 → 一路加选；原本已选 → 一路取消
   let dragAnchor = "";
   let cellByDate = {};
@@ -2207,6 +2292,21 @@ function openPlanMenu(anchor, it) {
     updateSummary();
   };
 
+  /* 悬停显示当天已排的片名 */
+  const showPlanTip = (ds, list, cell) => {
+    if (!tipEl) return;
+    if (!ds || !list || !list.length) { tipEl.hidden = true; return; }
+    tipEl.textContent = ds.slice(5) + " 已安排：" + list.map((c) => c.label).join("、");
+    tipEl.hidden = false;
+    const r = cell.getBoundingClientRect();
+    const mr = menu.getBoundingClientRect();
+    const w = tipEl.offsetWidth;
+    let left = r.left - mr.left + r.width / 2 - w / 2;
+    left = Math.max(4, Math.min(left, mr.width - w - 4));
+    tipEl.style.left = left + "px";
+    tipEl.style.top = Math.max(2, r.top - mr.top - 26) + "px";
+  };
+
   const render = () => {
     menu.textContent = "";
     const head = document.createElement("div");
@@ -2216,6 +2316,7 @@ function openPlanMenu(anchor, it) {
 
     menu.append(buildMonthGrid(y, m, {
       mult: true,
+      chips: monthChips(y, m),      // 当天已有排期的显示色块
       isSelected: (ds) => !!chosen[ds],
       onMonth: (yy, mm) => { y = yy; m = mm; render(); },
       onDown: (ds) => {
@@ -2236,6 +2337,7 @@ function openPlanMenu(anchor, it) {
         else chosen[ds] = 1;
         render();
       },
+      onHover: (ds, list, cell) => showPlanTip(ds, list, cell),
     }));
 
     cellByDate = {};
@@ -2243,25 +2345,46 @@ function openPlanMenu(anchor, it) {
       cellByDate[c.dataset.date] = c;
     });
 
+    tipEl = document.createElement("div");
+    tipEl.className = "plan-tip";
+    tipEl.hidden = true;
+    menu.append(tipEl);
+
     summaryEl = document.createElement("div");
     summaryEl.className = "plan-picked";
     menu.append(summaryEl);
 
+    const actions = document.createElement("div");
+    actions.className = "plan-actions";
+
+    clearEl = document.createElement("button");
+    clearEl.className = "btn plan-clear";
+    clearEl.type = "button";
+    clearEl.textContent = "清空已选";
+    clearEl.onclick = (e) => {
+      e.stopPropagation();
+      Object.keys(chosen).forEach((d) => { delete chosen[d]; });
+      render();
+      toast("已清空当前选择");
+    };
+    actions.append(clearEl);
+
     saveEl = document.createElement("button");
-    saveEl.className = "btn plan-save";
+    saveEl.className = "btn primary plan-save";
     saveEl.type = "button";
     saveEl.onclick = (e) => {
       e.stopPropagation();
-      const days = updateSummary();
+      const days = Object.keys(chosen).sort();
       setPlanDates(state.cur, it, days);
       closePlanMenu();
       toast(days.length ? "已加入 " + days.length + " 天的追剧日历" : "已从追剧日历移除");
     };
-    menu.append(saveEl);
+    actions.append(saveEl);
+    menu.append(actions);
 
     updateSummary();
-  };
 
+  };
 
   render();
   menu.dataset.for = keyOf(it);
@@ -2905,7 +3028,7 @@ function addItemTo(themeId, it) {
 function openUpdate() {
   openModal("更新片单", (body) => {
     const note = document.createElement("div");
-    note.className = "hint";
+    note.className = "hint hint-pre";
     note.textContent =
       "三种方式，任选其一：\n" +
       "① 在线同步：用 TMDB 按系列名拉取该系列全部影片，自动补上片库里没有的新片（需要免费 API Key）。\n" +
@@ -2917,12 +3040,50 @@ function openUpdate() {
     fk.className = "field";
     fk.style.marginTop = "14px";
     const lk = document.createElement("label");
-    lk.textContent = "TMDB API Key（可留空，仅在线同步需要）";
+    lk.textContent = "TMDB API Key（在线同步需要，只存本机）";
+
+    const keyRow = document.createElement("div");
+    keyRow.className = "name-row";
     const ik = document.createElement("input");
+    ik.type = "text";
     ik.value = apiKey("tmdb");
-    ik.placeholder = "在 themoviedb.org 免费申请";
-    ik.oninput = () => { state.settings.apiKeys.tmdb = ik.value.trim(); save(); };
-    fk.append(lk, ik);
+    ik.placeholder = "粘贴 32 位 API 密钥（v3 auth）";
+    const bGet = document.createElement("a");
+    bGet.className = "btn";
+    bGet.href = "https://www.themoviedb.org/settings/api";
+    bGet.target = "_blank";
+    bGet.rel = "noopener noreferrer";
+    bGet.textContent = "去申请";
+    keyRow.append(ik, bGet);
+
+    const keyState = document.createElement("div");
+    keyState.className = "hint";
+    const maskKey = (k) => (k.length > 8 ? k.slice(0, 4) + "…" + k.slice(-4) : k);
+    const updateKeyState = () => {
+      const k = apiKey("tmdb");
+      keyState.textContent = k
+        ? "已填写：" + maskKey(k) + "（改动会即时保存）"
+        : "还没填。不填也能用下面的 ② ③ 导入。";
+    };
+    ik.oninput = () => {
+      state.settings.apiKeys.tmdb = ik.value.trim();
+      save();
+      updateKeyState();
+    };
+    updateKeyState();
+
+    const howto = document.createElement("div");
+    howto.className = "hint hint-pre key-howto";
+    howto.textContent = [
+      "怎么拿到 Key（免费，5 分钟）：",
+      "1. 打开 themoviedb.org 注册 / 登录",
+      "2. 右上角头像 → Settings → API → 点「Create」新建应用",
+      "3. 类型选 Website，应用名称随便填，应用网址填你的仓库地址（例如 https://github.com/IchigyouVessel/film-watchlist）",
+      "4. 提交后回到 API 页面，复制「API 密钥（v3 auth）」那串 32 位字符",
+      "5. 粘贴到上面的输入框，回车即保存",
+    ].join("\n");
+
+    fk.append(lk, keyRow, keyState, howto);
 
     const fc = document.createElement("div");
     fc.className = "field";
@@ -3133,7 +3294,31 @@ function openSettings() {
     };
 
     bar.append(bExp, bImp, bReset);
-    f2.append(l2, bar);
+
+    // 已删除的内置条目：给个恢复入口，免得误删没法找回来
+    const removedCount = Object.keys(state.removed || {}).length;
+    const delHint = document.createElement("div");
+    delHint.className = "hint";
+    delHint.textContent = removedCount
+      ? "已从片单删除 " + removedCount + " 条（内置条目只是隐藏，可以恢复）。"
+      : "在条目右侧点 × 可以把它从片单删除。";
+    if (removedCount) {
+      const bUndo = document.createElement("button");
+      bUndo.className = "btn";
+      bUndo.textContent = "恢复已删除的条目";
+      bUndo.onclick = () => {
+        if (!confirm("把删掉的内置条目全部放回来？\n（已看、评分等记录不会恢复）")) return;
+        restoreRemoved();
+        closeModal();
+        toast("已恢复全部内置条目");
+      };
+      const wrapBtn = document.createElement("div");
+      wrapBtn.className = "row-actions";
+      wrapBtn.append(bUndo);
+      f2.append(l2, bar, delHint, wrapBtn);
+    } else {
+      f2.append(l2, bar, delHint);
+    }
 
     /* ---- 公开 API 密钥 ---- */
     const fk = document.createElement("div");

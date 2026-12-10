@@ -78,6 +78,18 @@
   }
   .search input:focus{border-color:var(--accent);background:var(--panel)}
   .search .mag{position:absolute;left:11px;top:50%;transform:translateY(-50%);opacity:.45;font-size:13px}
+  /* 搜索模式切换：本地 / 网络 */
+  .search-modes{
+    position:absolute;right:6px;top:50%;transform:translateY(-50%);
+    display:flex;gap:2px;padding:2px;border-radius:8px;background:var(--chip);
+  }
+  .search-modes button{
+    border:0;background:none;padding:4px 9px;border-radius:6px;
+    font-size:11.5px;color:var(--sub);font-family:inherit;line-height:1;cursor:pointer;
+  }
+  .search-modes button.on{background:var(--panel);color:var(--text);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+  .search.net input{padding-right:96px}
+  .search input{padding-right:96px}
   select,.btn{
     padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);
     color:var(--text);font-size:13px;outline:none;
@@ -197,6 +209,16 @@
   .row:hover .pin{opacity:1}
   .pin:hover{background:var(--chip)}
   .pin.on{color:var(--warn);opacity:1}
+  .row-edit{
+    flex:0 0 auto;align-self:center;margin-left:2px;
+    width:22px;height:24px;padding:0;border:0;background:none;border-radius:7px;
+    color:var(--sub);font-size:12px;line-height:1;opacity:.3;
+    transition:opacity .15s,color .15s,background .15s;
+  }
+  .row:hover .row-edit{opacity:.8}
+  .row-edit:hover{background:var(--chip);color:var(--accent);opacity:1}
+  .row-edit.on{opacity:.75;color:var(--accent)}
+  @media (hover:none){ .row-edit{opacity:.7} }
   .row-del{
     flex:0 0 auto;align-self:center;margin-left:2px;
     width:22px;height:24px;padding:0;border:0;background:none;border-radius:7px;
@@ -222,6 +244,10 @@
   @media (hover:none){ .watch{opacity:.8} }
 
   .watch-menu[hidden]{display:none}
+  /* 浮层打开时铺一层透明遮罩，点空白只会关浮层，不会点到下面的条目 */
+  .pop-shield{position:fixed;inset:0;z-index:88;background:transparent}
+  .pop-shield[hidden]{display:none}
+
   .watch-menu{
     position:absolute;z-index:90;min-width:158px;padding:6px;
     background:var(--panel);border:1px solid var(--line);border-radius:11px;box-shadow:var(--shadow);
@@ -329,6 +355,14 @@
     font-size:11px;color:var(--sub);line-height:1.6;margin-top:6px;
     max-width:230px;
   }
+  .recent-list{margin-top:6px;border-top:1px solid var(--line);padding-top:4px}
+  .recent-row{display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid var(--line)}
+  .recent-row:last-child{border-bottom:0}
+  .recent-main{flex:1;min-width:0}
+  .recent-name{font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .recent-meta{font-size:11.5px;color:var(--sub);margin-top:2px}
+  .recent-undo{padding:5px 10px;font-size:11.5px;flex:0 0 auto}
+
   .cal-list{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}
   .cal-list-title{font-size:12px;color:var(--sub);margin-bottom:6px}
   .cal-item{display:flex;align-items:center;gap:8px;padding:6px 2px;font-size:13px}
@@ -504,6 +538,7 @@
       <button class="side-btn" id="btnAddTheme"><span class="ico">＋</span>新建片单</button>
       <button class="side-btn" id="btnSettings"><span class="ico">⚙</span>设置与备份</button>
       <button class="side-btn" id="btnCalendar"><span class="ico">📅</span>追剧日历</button>
+      <button class="side-btn" id="btnRecent"><span class="ico">🕘</span>最近看过</button>
       <div class="storage" id="storageInfo">数据：读取中…</div>
     </div>
   </aside>
@@ -524,6 +559,10 @@
       <div class="tools">
         <div class="search">
           <span class="mag">⌕</span>
+          <div class="search-modes" id="searchModes">
+            <button type="button" data-m="local" class="on">本地</button>
+            <button type="button" data-m="net">网络</button>
+          </div>
           <input id="q" type="search" placeholder="搜索片名、备注、出品；输入系列名可直接切换（如 007）" autocomplete="off">
           <div class="suggest" id="suggest" hidden></div>
         </div>
@@ -556,6 +595,7 @@
 
 <div class="watch-menu" id="watchMenu" hidden></div>
 <div class="plan-menu" id="planMenu" hidden></div>
+<div class="pop-shield" id="popShield" hidden></div>
 <div class="toast" id="toast"></div>
 <div class="overlay" id="overlay" hidden><div class="modal" id="modal"></div></div>
 <div class="tour" id="tour" hidden>
@@ -729,6 +769,7 @@ const DEFAULT_STATE = {
   titleEn: {},       // 中文名 → 英文原名缓存：{ "theme::片名|日期": "Spider-Man" }
   plan: {},          // 追剧计划：{ "theme::片名|日期": "2026-12-01" }
   removed: {},       // 已删除的内置条目：{ "theme::片名|日期": 1 }，可在设置里恢复
+  overrides: {},     // 条目改过的字段：{ "片名|日期": { t?, d?, ds?, v?, s?, n? } }
   // 界面状态：重开页面后沿用上次的筛选 / 排序 / 已看筛选
   ui: {
     filters: { v: [], s: [], dec: [], rel: [] },
@@ -761,6 +802,7 @@ base.ratings = (base.ratings && typeof base.ratings === "object") ? base.ratings
   base.titleEn = (base.titleEn && typeof base.titleEn === "object") ? base.titleEn : {};
   base.plan = (base.plan && typeof base.plan === "object") ? base.plan : {};
   base.removed = (base.removed && typeof base.removed === "object") ? base.removed : {};
+  base.overrides = (base.overrides && typeof base.overrides === "object") ? base.overrides : {};
   const keys = base.settings.apiKeys || {};
   base.settings.apiKeys = {
     tmdb: typeof keys.tmdb === "string" ? keys.tmdb : "",
@@ -888,7 +930,9 @@ window.addEventListener("pagehide", () => {
 
 /* ============================================================ helpers */
 const $ = (sel) => document.querySelector(sel);
-const keyOf = (it) => it.t + "|" + (it.d || "");
+/* 改过片名/日期的条目用 __base 记住原始键，这样已看、评分等记录不会失联 */
+const keyOf = (it) => it.__base || (it.t + "|" + (it.d || ""));
+const rawKeyOf = (it) => it.t + "|" + (it.d || "");
 const wkey = (themeId, it) => themeId + "::" + keyOf(it);
 const isWatched = (themeId, it) => !!state.watched[wkey(themeId, it)];
 
@@ -1283,10 +1327,19 @@ function themeName(id) {
 function itemsOf(id) {
   const base = CATALOG[id]?.items || [];
   const extra = state.extra[id] || [];
-  const seen = new Set(base.map(keyOf));
-  const all = base.concat(extra.filter((x) => !seen.has(keyOf(x))));
+  const seen = new Set(base.map(rawKeyOf));
+  const all = base.concat(extra.filter((x) => !seen.has(rawKeyOf(x))));
   const removed = state.removed || {};
-  return all.filter((it) => !removed[wkey(id, it)]);
+  const ov = state.overrides || {};
+  const out = [];
+  all.forEach((it) => {
+    const k = rawKeyOf(it);
+    if (removed[wkey(id, { t: it.t, d: it.d || "" })]) return;
+    const patch = ov[k];
+    if (patch) out.push(Object.assign({}, it, patch, { __base: k }));
+    else out.push(it);
+  });
+  return out;
 }
 
 /* 删掉一个条目：内置条目只是隐藏（可恢复），自己加的则从列表里真正移除 */
@@ -1307,8 +1360,159 @@ function removeItem(themeId, it) {
   delete state.ratings[k];
   delete state.plan[k];
   if (state.titleEn) delete state.titleEn[k];
+  if (state.overrides) delete state.overrides[rawKeyOf(it)];
   save();
   renderAll();
+}
+
+/* 所有条目里出现过的「版本」类型，按使用次数排序 */
+function versionTypes() {
+  const cnt = {};
+  state.themes.forEach((th) => {
+    itemsOf(th.id).forEach((it) => {
+      const v = (it.v || "").trim();
+      if (!v) return;
+      cnt[v] = (cnt[v] || 0) + 1;
+    });
+  });
+  return Object.keys(cnt).sort((a, b) => (cnt[b] - cnt[a]) || a.localeCompare(b, "zh"));
+}
+
+/* ---------- 编辑条目 ---------- */
+function openEditItem(it) {
+  const themeId = state.cur;
+  const base = it.__base || rawKeyOf(it);   // 已经改过的条目要用原始键
+  const cur = Object.assign({}, it);
+
+  openModal("编辑条目", (body) => {
+    const hint = document.createElement("div");
+    hint.className = "hint";
+    hint.textContent = "改完点保存。已看、固定、评分、追剧计划的记录会跟着这条走，不会因为改片名而丢失。";
+    body.append(hint);
+
+    const mk = (labelText, value, placeholder) => {
+      const f = document.createElement("div");
+      f.className = "field";
+      const l = document.createElement("label");
+      l.textContent = labelText;
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.value = value || "";
+      if (placeholder) inp.placeholder = placeholder;
+      f.append(l, inp);
+      return { field: f, input: inp };
+    };
+
+    const fTitle = mk("片名", cur.t);
+    const fDate = mk("上映时间", cur.d, "YYYY-MM-DD，例如 2002-05-03");
+    fDate.input.type = "date";
+    const fDs = mk("日期显示文本（可选，如「2015年9月29日首播」）", cur.ds);
+    // 版本：下拉选已有类型，最后一项可以新增
+    const fVer = (() => {
+      const f = document.createElement("div");
+      f.className = "field";
+      const l = document.createElement("label");
+      l.textContent = "版本";
+      const sel = document.createElement("select");
+      const curV = (cur.v || "").trim();
+      const blank = document.createElement("option");
+      blank.value = "";
+      blank.textContent = "（未指定）";
+      sel.append(blank);
+      versionTypes().forEach((t) => {
+        const o = document.createElement("option");
+        o.value = t;
+        o.textContent = t;
+        sel.append(o);
+      });
+      const optNew = document.createElement("option");
+      optNew.value = "__new__";
+      optNew.textContent = "＋ 新增类型…";
+      sel.append(optNew);
+      sel.value = curV;
+      if (curV && sel.value !== curV) {
+        const o = document.createElement("option");
+        o.value = curV;
+        o.textContent = curV;
+        sel.insertBefore(o, optNew);
+        sel.value = curV;
+      }
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.placeholder = "输入新类型，例如 纪录片 / 动画短片";
+      inp.style.display = "none";
+      inp.style.marginTop = "6px";
+      sel.onchange = () => {
+        const isNew = sel.value === "__new__";
+        inp.style.display = isNew ? "" : "none";
+        if (isNew) inp.focus();
+      };
+      f.append(l, sel, inp);
+      return { field: f, sel: sel, input: inp };
+    })();
+    const fProd = mk("出品", cur.s, "MCU / 索尼 / Netflix…");
+    const fNote = mk("备注", cur.n);
+
+    body.append(fTitle.field, fDate.field, fDs.field, fVer.field, fProd.field, fNote.field);
+
+    const err = document.createElement("div");
+    err.className = "plat-err";
+    body.append(err);
+
+    const bar = document.createElement("div");
+    bar.className = "row-actions";
+    const bSave = document.createElement("button");
+    bSave.className = "btn primary";
+    bSave.textContent = "保存";
+    const bReset = document.createElement("button");
+    bReset.className = "btn";
+    bReset.textContent = "恢复原始数据";
+    bar.append(bSave, bReset);
+    body.append(bar);
+
+    const readForm = () => ({
+      t: fTitle.input.value.trim(),
+      d: fDate.input.value.trim(),
+      ds: fDs.input.value.trim(),
+      v: fVer.sel.value === "__new__" ? fVer.input.value.trim() : fVer.sel.value,
+      s: fProd.input.value.trim(),
+      n: fNote.input.value.trim(),
+    });
+
+    bSave.onclick = () => {
+      const val = readForm();
+      if (!val.t) { err.textContent = "片名不能为空。"; err.classList.add("bad"); fTitle.input.focus(); return; }
+      if (fVer.sel.value === "__new__" && !val.v) {
+        err.textContent = "选了「新增类型」，请先填写类型名称，或改选已有类型。";
+        err.classList.add("bad");
+        fVer.input.focus();
+        return;
+      }
+      if (val.d && !/^\d{4}-\d{2}-\d{2}$/.test(val.d)) {
+        err.textContent = "上映时间请用 YYYY-MM-DD 格式。";
+        err.classList.add("bad");
+        fDate.input.focus();
+        return;
+      }
+      if (!state.overrides) state.overrides = {};
+      // 改了日期但没动「显示文本」时，把旧的显示文本清掉，让新日期直接生效
+      if (val.d !== (cur.d || "") && val.ds === (cur.ds || "")) val.ds = "";
+      state.overrides[base] = val;
+      save();
+      renderAll();
+      closeModal();
+      toast("已保存《" + val.t + "》");
+    };
+
+    bReset.onclick = () => {
+      if (!state.overrides || !state.overrides[base]) { err.textContent = "这条没有改动过。"; return; }
+      delete state.overrides[base];
+      save();
+      renderAll();
+      closeModal();
+      toast("已恢复原始数据");
+    };
+  });
 }
 
 /* 把隐藏的内置条目全部放回来 */
@@ -1663,12 +1867,114 @@ function moveSug(step) {
   rows[sugIndex].scrollIntoView({ block: "nearest" });
 }
 
+
+/* ---------- 搜索模式：本地 / 网络 ---------- */
+let searchMode = "local";
+let netSeq = 0;
+let netTimer = null;
+
+function setSearchMode(mode) {
+  searchMode = mode === "net" ? "net" : "local";
+  const box = document.querySelector(".search");
+  if (box) box.classList.toggle("net", searchMode === "net");
+  document.querySelectorAll("#searchModes button").forEach((b) => {
+    b.classList.toggle("on", b.dataset.m === searchMode);
+  });
+  const q = $("#q");
+  if (q) {
+    q.placeholder = searchMode === "net"
+      ? "搜索网络影片（Wikidata 免密钥），可直接加入当前片单"
+      : "搜索片名、备注、出品；输入系列名可直接切换（如 007）";
+  }
+  hideSuggest();
+  renderList();
+  if (searchMode === "net" && q && q.value.trim()) runNetSearch();
+}
+
+function scheduleNetSearch() {
+  clearTimeout(netTimer);
+  netTimer = setTimeout(runNetSearch, 450);
+}
+
+async function runNetSearch() {
+  const el = $("#suggest");
+  const q = $("#q");
+  if (!el || !q) return;
+  const word = q.value.trim();
+  if (word.length < 2) { hideSuggest(); return; }
+
+  const seq = ++netSeq;
+  el.hidden = false;
+  el.textContent = "";
+  const loading = document.createElement("div");
+  loading.className = "sug-head";
+  loading.textContent = "联网检索中…";
+  el.append(loading);
+
+  try {
+    const { films } = await onlineSearch(word);
+    if (seq !== netSeq) return;
+    el.textContent = "";
+
+    const head = document.createElement("div");
+    head.className = "sug-head";
+    head.textContent = "网络结果 · 点「加入」放进当前片单";
+    el.append(head);
+
+    if (!films.length) {
+      const p = document.createElement("div");
+      p.className = "sug-row";
+      p.style.cursor = "default";
+      p.textContent = "没找到匹配的影片，换个片名试试（英文名命中率更高）。";
+      el.append(p);
+      return;
+    }
+
+    films.slice(0, 8).forEach((f) => {
+      const row = document.createElement("div");
+      row.className = "sug-row";
+      const nm = document.createElement("div");
+      nm.className = "sug-name";
+      nm.textContent = f.t;
+      const meta = document.createElement("div");
+      meta.className = "sug-meta";
+      meta.textContent = [f.d ? f.d.slice(0, 4) : "年份未知", f.v || ""].filter(Boolean).join(" · ");
+
+      const exists = itemsOf(state.cur).some((x) => keyOf(x) === keyOf(f));
+      const btn = document.createElement("button");
+      btn.className = "btn sug-state" + (exists ? "" : " add");
+      btn.style.padding = "4px 9px";
+      btn.style.fontSize = "11.5px";
+      btn.textContent = exists ? "已在片单" : "加入";
+      btn.disabled = exists;
+      btn.onmousedown = (e) => e.preventDefault();
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        addItemTo(state.cur, f);
+        btn.textContent = "已加入";
+        btn.disabled = true;
+        toast("已加入《" + f.t + "》");
+      };
+      row.append(nm, meta, btn);
+      el.append(row);
+    });
+  } catch (err) {
+    if (seq !== netSeq) return;
+    el.textContent = "";
+    const p = document.createElement("div");
+    p.className = "sug-row";
+    p.textContent = "联网搜索失败：" + err.message + "。检查网络后重试。";
+    el.append(p);
+  }
+}
 function currentItems() {
   const q = $("#q").value.trim().toLowerCase();
   const f = document.querySelector("#chips button.on").dataset.f;
   let list = itemsOf(state.cur);
 
-  if (q) {
+  // 网络模式下搜索框用于查外部影片，不参与本地过滤
+  const localSearch = !!(q && searchMode === "local");
+  if (localSearch) {
     list = list.filter((it) =>
       (it.t + " " + (it.n || "") + " " + (it.s || "") + " " + (it.v || "")).toLowerCase().includes(q)
     );
@@ -1679,7 +1985,7 @@ function currentItems() {
   if (f === "unseen") list = list.filter((it) => !isWatched(state.cur, it));
 
   // 参数筛选（版本/出品/年代/上映）在搜索时让位，好把整个片单里同名的都找出来
-  if (!q) {
+  if (!localSearch) {
     // 固定的条目只无视参数筛选，「已看/未看」上面已经照常生效
     const keep = (it) => isPinned(state.cur, it);
     FILTER_FIELDS.forEach((fd) => {
@@ -1884,6 +2190,13 @@ function renderList() {
       watch.onclick = (e) => { e.stopPropagation(); openWatchMenu(watch, it); };
       li.append(watch);
     }
+    const edit = document.createElement("button");
+    edit.className = "row-edit" + (it.__base || (state.overrides || {})[rawKeyOf(it)] ? " on" : "");
+    edit.textContent = "✎";
+    edit.title = "编辑片名、上映时间、版本等";
+    edit.setAttribute("aria-label", "编辑条目");
+    edit.onclick = (e) => { e.stopPropagation(); openEditItem(it); };
+    li.append(edit);
     const del = document.createElement("button");
     del.className = "row-del";
     del.textContent = "×";
@@ -1911,6 +2224,31 @@ function renderList() {
 /* ---------- 「观看」平台菜单 ---------- */
 /* 容器一开始就在页面里，只切换显隐：动态新建的浮层在某些渲染路径下不会被绘制 */
 function watchMenuEl() { return document.getElementById("watchMenu"); }
+function popShieldEl() { return document.getElementById("popShield"); }
+function showPopShield() {
+  const s = popShieldEl();
+  if (s) s.hidden = false;
+}
+function hidePopShield() {
+  const w = watchMenuEl();
+  const p = planMenuEl();
+  const open = (w && !w.hidden) || (p && !p.hidden);
+  const s = popShieldEl();
+  if (s && !open) s.hidden = true;
+}
+
+/* 拖选文字时不要因为滚动就把浮层关掉——按住鼠标或存在选区时先留住 */
+let menuHolding = false;
+document.addEventListener("pointerdown", () => { menuHolding = true; }, true);
+document.addEventListener("pointerup", () => { menuHolding = false; }, true);
+document.addEventListener("pointercancel", () => { menuHolding = false; }, true);
+
+function holdingMenu() {
+  if (menuHolding) return true;
+  const sel = window.getSelection ? window.getSelection() : null;
+  if (sel && !sel.isCollapsed) return true;   // 页面上还有选区就不关
+  return false;
+}
 
 function closeWatchMenu() {
   const m = watchMenuEl();
@@ -1918,6 +2256,7 @@ function closeWatchMenu() {
   m.hidden = true;
   m.textContent = "";
   delete m.dataset.for;
+  hidePopShield();
 }
 
 function openWatchMenu(anchor, it) {
@@ -1977,6 +2316,7 @@ function openWatchMenu(anchor, it) {
   const r = anchor.getBoundingClientRect();
   menu.hidden = false;
   const w = menu.offsetWidth;
+  showPopShield();
   const h = menu.offsetHeight;
   const sx = window.scrollX || 0;
   const sy = window.scrollY || 0;
@@ -1988,7 +2328,18 @@ function openWatchMenu(anchor, it) {
   menu.style.top = (Math.max(8, top) + sy) + "px";
 }
 
-document.addEventListener("scroll", closeWatchMenu, true);
+document.addEventListener("scroll", () => { if (!holdingMenu()) closeWatchMenu(); }, true);
+/* 点空白处：只关浮层，不穿透到下面的条目 */
+const popShield = document.getElementById("popShield");
+if (popShield) {
+  popShield.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    closeWatchMenu();
+    closePlanMenu();
+    hidePopShield();
+  });
+}
 window.addEventListener("resize", closeWatchMenu);
 
 /* ============================================================ 追剧计划 */
@@ -2000,6 +2351,7 @@ function closePlanMenu() {
   m.hidden = true;
   m.textContent = "";
   delete m.dataset.for;
+  hidePopShield();
 }
 
 /* 追剧计划：一个条目可以排在多天，存成日期数组 */
@@ -2389,7 +2741,7 @@ function openPlanMenu(anchor, it) {
   render();
   menu.dataset.for = keyOf(it);
   menu.hidden = false;
-
+  showPopShield();
   const r = anchor.getBoundingClientRect();
   const w = menu.offsetWidth;
   const h = menu.offsetHeight;
@@ -2403,7 +2755,7 @@ function openPlanMenu(anchor, it) {
   menu.style.top = (Math.max(8, top) + sy) + "px";
 }
 
-document.addEventListener("scroll", closePlanMenu, true);
+document.addEventListener("scroll", () => { if (!holdingMenu()) closePlanMenu(); }, true);
 window.addEventListener("resize", closePlanMenu);
 document.addEventListener("mousedown", (e) => {
   const m = planMenuEl();
@@ -2412,6 +2764,93 @@ document.addEventListener("mousedown", (e) => {
   if (e.target.closest && e.target.closest(".plan-btn")) return;
   closePlanMenu();
 });
+
+/* ---------- 最近看过（最近 7 天标记为已看的） ---------- */
+const RECENT_DAYS = 7;
+
+function recentWatched(days) {
+  const span = Math.max(1, days || RECENT_DAYS);
+  const since = Date.now() - span * 24 * 3600 * 1000;
+  const out = [];
+  const watched = state.watched || {};
+
+  Object.keys(watched).forEach((k) => {
+    const ts = watched[k];
+    if (typeof ts !== "number" || ts < since) return;
+    const at = k.indexOf("::");
+    if (at < 0) return;
+    const themeId = k.slice(0, at);
+    const rest = k.slice(at + 2);
+    const it = itemsOf(themeId).filter((x) => keyOf(x) === rest)[0];
+    if (it) out.push({ themeId: themeId, item: it, ts: ts });
+  });
+
+  return out.sort((a, b) => b.ts - a.ts);
+}
+
+function relTime(ts) {
+  const diff = Date.now() - ts;
+  const min = Math.floor(diff / 60000);
+  if (min < 1) return "刚刚";
+  if (min < 60) return min + " 分钟前";
+  const h = Math.floor(min / 60);
+  if (h < 24) return h + " 小时前";
+  return Math.floor(h / 24) + " 天前";
+}
+
+function openRecent() {
+  openModal("最近看过", (body) => {
+    const render = () => {
+      body.textContent = "";
+      const list = recentWatched(RECENT_DAYS);
+
+      const head = document.createElement("div");
+      head.className = "hint";
+      head.textContent = list.length
+        ? "最近 " + RECENT_DAYS + " 天一共看了 " + list.length + " 部（按标记时间倒序）。"
+        : "最近 " + RECENT_DAYS + " 天还没有标记过已看。";
+      body.append(head);
+
+      if (!list.length) return;
+
+      const box = document.createElement("div");
+      box.className = "recent-list";
+
+      list.forEach((r) => {
+        const row = document.createElement("div");
+        row.className = "recent-row";
+
+        const main = document.createElement("div");
+        main.className = "recent-main";
+        const nm = document.createElement("div");
+        nm.className = "recent-name";
+        nm.textContent = r.item.t;
+        const meta = document.createElement("div");
+        meta.className = "recent-meta";
+        meta.textContent = themeName(r.themeId) + " · " + relTime(r.ts);
+        main.append(nm, meta);
+
+        const undo = document.createElement("button");
+        undo.className = "btn recent-undo";
+        undo.textContent = "取消已看";
+        undo.onclick = () => {
+          delete state.watched[wkey(r.themeId, r.item)];
+          save();
+          renderAll();
+          render();
+          toast("已取消《" + r.item.t + "》的已看标记");
+        };
+
+        row.append(main, undo);
+        box.append(row);
+      });
+
+      body.append(box);
+    };
+
+    render();
+  });
+}
 
 /* 左下角「追剧日历」弹窗 */
 function openCalendar() {
@@ -2515,7 +2954,15 @@ function openModal(title, build) {
   overlay.hidden = false;
 }
 function closeModal() { overlay.hidden = true; }
-overlay.addEventListener("click", (e) => { if (e.target === overlay) closeModal(); });
+/* 只有「在遮罩上按下、又在遮罩上松开」才关闭弹窗；
+   否则在弹窗里拖选文字、拖到遮罩上松手会把弹窗弄没了 */
+let overlayPressSelf = false;
+overlay.addEventListener("mousedown", (e) => { overlayPressSelf = (e.target === overlay); });
+overlay.addEventListener("mouseup", (e) => {
+  const hitSelf = overlayPressSelf && e.target === overlay;
+  overlayPressSelf = false;
+  if (hitSelf) closeModal();
+});
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (watchMenuEl() && !watchMenuEl().hidden) { closeWatchMenu(); return; }  // 先收观看菜单
@@ -2572,7 +3019,7 @@ function datesOf(claims) {
 
 async function onlineSearch(q) {
   const u1 = WD_API + "?action=wbsearchentities&format=json&origin=*&language=zh&uselang=zh"
-    + "&type=item&limit=10&search=" + encodeURIComponent(q);
+    + "&type=item&limit=20&search=" + encodeURIComponent(q);
   const r1 = await fetch(u1);
   if (!r1.ok) throw new Error("HTTP " + r1.status);
   const j1 = await r1.json();
@@ -3743,8 +4190,17 @@ $("#btnAddTheme").onclick = openAdd;
 $("#btnUpdate").onclick = openUpdate;
 $("#btnSettings").onclick = openSettings;
 $("#btnCalendar").onclick = openCalendar;
+$("#btnRecent").onclick = openRecent;
 bindTour();
-$("#q").oninput = () => { renderList(); renderSuggest(); };
+$("#q").oninput = () => {
+  if (searchMode === "net") { scheduleNetSearch(); return; }   // 网络模式只查外部，不动列表
+  renderList();
+  renderSuggest();
+};
+$("#searchModes").onclick = (e) => {
+  const b = e.target.closest("button[data-m]");
+  if (b) setSearchMode(b.dataset.m);
+};
 $("#q").onkeydown = (e) => {
   const open = !$("#suggest").hidden;
   if (!open) { if (e.key === "Escape") hideSuggest(); return; }
